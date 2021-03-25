@@ -24,7 +24,8 @@ import (
 	"github.com/rudderlabs/rudder-server/processor/transformer"
 	"github.com/rudderlabs/rudder-server/router/batchrouter"
 	"github.com/rudderlabs/rudder-server/rruntime"
-	destinationdebugger "github.com/rudderlabs/rudder-server/services/destination-debugger"
+	destinationdebugger "github.com/rudderlabs/rudder-server/services/debugger/destination-debugger"
+	transformationdebugger "github.com/rudderlabs/rudder-server/services/debugger/transformation-debugger"
 	"github.com/rudderlabs/rudder-server/services/stats"
 	"github.com/rudderlabs/rudder-server/utils"
 	"github.com/rudderlabs/rudder-server/utils/logger"
@@ -1012,6 +1013,9 @@ func (proc *HandleT) processJobsForDest(jobList []*jobsdb.JobT, parsedEventList 
 		} else {
 			response = convertToTransformerResponse(eventsToTransform)
 		}
+
+		//TODO correct values
+		transformationdebugger.RecordTransformationStatus("t", "s", "d", []byte(`{}`), []byte(`{}`), false)
 
 		endedAt = time.Now()
 		timeTaken = endedAt.Sub(startedAt).Seconds()
