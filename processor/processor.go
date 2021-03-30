@@ -713,17 +713,17 @@ func (proc *HandleT) getDestTransformerEvents(response transformer.ResponseT, co
 	return eventsToTransform
 }
 
-func (proc *HandleT) getFailedEventJobs(response transformer.ResponseT, commonMetaData transformer.MetadataT, eventsByMessageID map[string]types.SingularEventT, stage string) []*jobsdb.JobT {
+func (proc *HandleT) getFailedEventJobs(response transformer.ResponseT, commonMetaData transformer.MetadataT, eventsByMessageID map[string]types.SingularEventWithReceivedAt, stage string) []*jobsdb.JobT {
 	var failedEventsToStore []*jobsdb.JobT
 	for _, failedEvent := range response.FailedEvents {
 		var messages []types.SingularEventT
 		if len(failedEvent.Metadata.MessageIDs) > 0 {
 			messageIds := failedEvent.Metadata.MessageIDs
 			for _, msgID := range messageIds {
-				messages = append(messages, eventsByMessageID[msgID])
+				messages = append(messages, eventsByMessageID[msgID].SingularEvent)
 			}
 		} else {
-			messages = append(messages, eventsByMessageID[failedEvent.Metadata.MessageID])
+			messages = append(messages, eventsByMessageID[failedEvent.Metadata.MessageID].SingularEvent)
 		}
 		payload, err := json.Marshal(messages)
 		if err != nil {
@@ -798,6 +798,11 @@ func (proc *HandleT) updateSourceEventStatsDetailed(event types.SingularEventT, 
 		}
 	}
 }
+
+func uploadTransformationStatus(destination backendconfig.DestinationT) {
+
+}
+
 func (proc *HandleT) processJobsForDest(jobList []*jobsdb.JobT, parsedEventList [][]types.SingularEventT) {
 
 	proc.pStatsJobs.Start()
@@ -808,7 +813,7 @@ func (proc *HandleT) processJobsForDest(jobList []*jobsdb.JobT, parsedEventList 
 	var batchDestJobs []*jobsdb.JobT
 	var statusList []*jobsdb.JobStatusT
 	var groupedEvents = make(map[string][]transformer.TransformerEventT)
-	var eventsByMessageID = make(map[string]types.SingularEventT)
+	var eventsByMessageID = make(map[string]types.SingularEventWithReceivedAt)
 	var procErrorJobsByDestID = make(map[string][]*jobsdb.JobT)
 
 	if !(parsedEventList == nil || len(jobList) == len(parsedEventList)) {
@@ -868,7 +873,7 @@ func (proc *HandleT) processJobsForDest(jobList []*jobsdb.JobT, parsedEventList 
 				uniqueMessageIds[messageId] = struct{}{}
 				//We count this as one, not destination specific ones
 				totalEvents++
-				eventsByMessageID[messageId] = singularEvent
+				eventsByMessageID[messageId] = types.SingularEventWithReceivedAt{SingularEvent: singularEvent, ReceivedAt: receivedAt}
 
 				//Getting all the destinations which are enabled for this
 				//event
@@ -990,6 +995,114 @@ func (proc *HandleT) processJobsForDest(jobList []*jobsdb.JobT, parsedEventList 
 			}
 			procErrorJobsByDestID[destID] = append(procErrorJobsByDestID[destID], failedJobs...)
 			proc.logger.Debug("Custom Transform output size", len(eventsToTransform))
+
+			for _, transformation := range destination.Transformations {
+				//TODO Uncomment
+				//if transformationdebugger.IsUploadEnabled(transformation.VersionID) {
+				reportedMessageIDs := make(map[string]struct{})
+				for _, transformerEvent := range eventsToTransform {
+					if transformerEvent.Metadata.MessageID != "" {
+						reportedMessageIDs[transformerEvent.Metadata.MessageID] = struct{}{}
+						singularEventWithReceivedAt := eventsByMessageID[transformerEvent.Metadata.MessageID]
+						singularEvent := singularEventWithReceivedAt.SingularEvent
+						eventType := singularEvent["type"]
+						eventName := singularEvent["event"]
+						receivedAt := singularEventWithReceivedAt.ReceivedAt.Format(misc.RFC3339Milli)
+						eventBefore := map[string]interface{}{
+							"eventName":  eventName,
+							"eventType":  eventType,
+							"receivedAt": receivedAt,
+							"isDropped":  false,
+							"payload":    []map[string]interface{}{singularEvent},
+						}
+
+						singularEvent = transformerEvent.Message
+						eventType = singularEvent["type"]
+						eventName = singularEvent["event"]
+						receivedAt = time.Now().Format(misc.RFC3339Milli)
+						eventAfter := map[string]interface{}{
+							"eventName":  eventName,
+							"eventType":  eventType,
+							"receivedAt": receivedAt,
+							"isDropped":  false,
+							"payload":    []map[string]interface{}{singularEvent},
+						}
+						transformationdebugger.RecordTransformationStatus(transformation.VersionID, sourceID, destID, eventBefore, eventAfter, false)
+					}
+				}
+
+				for _, failedEvent := range response.FailedEvents {
+					if len(failedEvent.Metadata.MessageIDs) > 0 {
+						//TODO how to test this case?
+						for _, msgID := range failedEvent.Metadata.MessageIDs {
+							reportedMessageIDs[msgID] = struct{}{}
+							singularEventWithReceivedAt := eventsByMessageID[msgID]
+							singularEvent := singularEventWithReceivedAt.SingularEvent
+							eventType := singularEvent["type"]
+							eventName := singularEvent["event"]
+							receivedAt := singularEventWithReceivedAt.ReceivedAt
+							eventBefore := map[string]interface{}{
+								"eventName":  eventName,
+								"eventType":  eventType,
+								"receivedAt": receivedAt,
+								"isDropped":  false,
+								"payload":    []map[string]interface{}{singularEvent},
+							}
+
+							eventAfter := map[string]interface{}{
+								"error":      failedEvent.Error,
+								"statusCode": failedEvent.StatusCode,
+								"isDropped":  false,
+							}
+							transformationdebugger.RecordTransformationStatus(transformation.VersionID, sourceID, destID, eventBefore, eventAfter, true)
+						}
+					} else if failedEvent.Metadata.MessageID != "" {
+						reportedMessageIDs[failedEvent.Metadata.MessageID] = struct{}{}
+						singularEventWithReceivedAt := eventsByMessageID[failedEvent.Metadata.MessageID]
+						singularEvent := singularEventWithReceivedAt.SingularEvent
+						eventType := singularEvent["type"]
+						eventName := singularEvent["event"]
+						receivedAt := singularEventWithReceivedAt.ReceivedAt
+						eventBefore := map[string]interface{}{
+							"eventName":  eventName,
+							"eventType":  eventType,
+							"receivedAt": receivedAt,
+							"isDropped":  false,
+							"payload":    []map[string]interface{}{singularEvent},
+						}
+
+						eventAfter := map[string]interface{}{
+							"error":      failedEvent.Error,
+							"statusCode": failedEvent.StatusCode,
+							"isDropped":  false,
+						}
+						transformationdebugger.RecordTransformationStatus(transformation.VersionID, sourceID, destID, eventBefore, eventAfter, true)
+					}
+				}
+
+				for msgID := range uniqueMessageIds {
+					if _, ok := reportedMessageIDs[msgID]; !ok {
+						singularEventWithReceivedAt := eventsByMessageID[msgID]
+						singularEvent := singularEventWithReceivedAt.SingularEvent
+						eventType := singularEvent["type"]
+						eventName := singularEvent["event"]
+						receivedAt := singularEventWithReceivedAt.ReceivedAt
+						eventBefore := map[string]interface{}{
+							"eventName":  eventName,
+							"eventType":  eventType,
+							"receivedAt": receivedAt,
+							"isDropped":  false,
+							"payload":    []map[string]interface{}{singularEvent},
+						}
+
+						eventAfter := map[string]interface{}{
+							"isDropped": true,
+						}
+						transformationdebugger.RecordTransformationStatus(transformation.VersionID, sourceID, destID, eventBefore, eventAfter, false)
+					}
+				}
+				//}
+			}
 		} else {
 			proc.logger.Debug("No custom transformation")
 			eventsToTransform = eventList
@@ -1013,9 +1126,6 @@ func (proc *HandleT) processJobsForDest(jobList []*jobsdb.JobT, parsedEventList 
 		} else {
 			response = convertToTransformerResponse(eventsToTransform)
 		}
-
-		//TODO correct values
-		transformationdebugger.RecordTransformationStatus("t", "s", "d", []byte(`{}`), []byte(`{}`), false)
 
 		endedAt = time.Now()
 		timeTaken = endedAt.Sub(startedAt).Seconds()
