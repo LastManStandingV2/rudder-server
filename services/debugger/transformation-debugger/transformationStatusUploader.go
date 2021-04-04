@@ -108,10 +108,9 @@ func updateConfig(sources backendconfig.ConfigT) {
 	for _, source := range sources.Sources {
 		for _, destination := range source.Destinations {
 			for _, transformation := range destination.Transformations {
-				//TODO Uncomment
-				//if transformation.eventTransform {
-				uploadEnabledTransformations[transformation.VersionID] = true
-				//}
+				if transformation.EventTransform {
+					uploadEnabledTransformations[transformation.VersionID] = true
+				}
 			}
 		}
 	}

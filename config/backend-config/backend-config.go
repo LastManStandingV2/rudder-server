@@ -165,7 +165,8 @@ type SRegulationsT struct {
 }
 
 type TransformationT struct {
-	VersionID string
+	VersionID      string `json:"versionId"`
+	EventTransform bool   `json:"eventTransform"`
 }
 
 type LibraryT struct {
