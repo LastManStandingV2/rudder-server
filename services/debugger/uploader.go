@@ -75,14 +75,6 @@ func (uploader *Uploader) uploadEvents(eventBuffer []interface{}) {
 		return
 	}
 
-	pkgLogger.Infof("^^^^^^^^^^^^^^^^^^")
-	pkgLogger.Infof(string(rawJSON))
-	pkgLogger.Infof("^^^^^^^^^^^^^^^^^^")
-	//TODO remove
-	if true {
-		return
-	}
-
 	client := &http.Client{}
 	url := uploader.url
 
